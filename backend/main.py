@@ -2,7 +2,6 @@ import json
 import logging
 import os
 import re
-import shutil
 import statistics
 import urllib.error
 import urllib.request
@@ -40,14 +39,21 @@ OVERLAP = 150
 MIN_PAGE_TEXT_CHARS = 20
 OCR_RENDER_SCALE = 3.0  # ~216 DPI for sharp OCR on scanned or vector-outlined PDFs
 OLLAMA_MODEL = "llama3.2:3b"
-OLLAMA_URL = "http://localhost:11434/api/generate"
+OLLAMA_URL = os.environ.get("OLLAMA_URL", "http://localhost:11434/api/generate").strip()
+OLLAMA_TIMEOUT_SECONDS = int(os.environ.get("OLLAMA_TIMEOUT_SECONDS", "600"))
+MAX_UPLOAD_SIZE_MB = int(os.environ.get("MAX_UPLOAD_SIZE_MB", "25"))
+MAX_UPLOAD_SIZE_BYTES = MAX_UPLOAD_SIZE_MB * 1024 * 1024
 
 app = FastAPI(title="Smart Doc Insights")
 
-# Angular (localhost:4200) la parvangi dya
+allowed_origins = [
+    origin.strip()
+    for origin in os.environ.get("ALLOWED_ORIGINS", "http://localhost:4200").split(",")
+    if origin.strip()
+]
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:4200"],
+    allow_origins=allowed_origins,
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -59,7 +65,7 @@ os.makedirs(DATA_DIR, exist_ok=True)
 get_jwt_secret()  # Fail fast with a clear error if JWT_SECRET_KEY is missing
 init_auth_db()
 
-# Server start hotana ekda load hoil
+# Load the embedding model at startup; HF_HOME keeps it in a persistent volume.
 embed_model = SentenceTransformer("all-MiniLM-L6-v2")
 client = chromadb.PersistentClient(path=CHROMA_DIR)
 collection = client.get_or_create_collection("docs")
@@ -341,8 +347,8 @@ def health():
             "overlap": OVERLAP,
             "ocr_scale": OCR_RENDER_SCALE,
             "accepted_file_types": [".pdf"],
-            "max_file_size_mb": None,
-            "indexed_chunks": None,
+            "max_file_size_mb": MAX_UPLOAD_SIZE_MB,
+            "indexed_chunks": indexed_chunks,
         },
     }
 
@@ -358,8 +364,23 @@ def upload(file: UploadFile = File(...), current_user: dict = Depends(get_curren
     os.makedirs(os.path.dirname(path), exist_ok=True)
 
     try:
+        written = 0
         with open(path, "wb") as f:
-            shutil.copyfileobj(file.file, f)
+            while True:
+                block = file.file.read(1024 * 1024)
+                if not block:
+                    break
+                written += len(block)
+                if written > MAX_UPLOAD_SIZE_BYTES:
+                    raise HTTPException(
+                        status_code=413,
+                        detail=f"PDF exceeds the {MAX_UPLOAD_SIZE_MB} MB upload limit.",
+                    )
+                f.write(block)
+    except HTTPException:
+        if os.path.exists(path):
+            os.remove(path)
+        raise
     except OSError as exc:
         logger.exception("Failed to save uploaded file %s", filename)
         raise HTTPException(status_code=500, detail=f"Failed to save PDF file: {exc}")
@@ -539,7 +560,7 @@ Answer:"""
         headers={"Content-Type": "application/json"},
     )
     try:
-        with urllib.request.urlopen(req, timeout=180) as resp:
+        with urllib.request.urlopen(req, timeout=OLLAMA_TIMEOUT_SECONDS) as resp:
             data = json.loads(resp.read().decode("utf-8"))
     except urllib.error.HTTPError as exc:
         error_body = exc.read().decode("utf-8", errors="ignore")
@@ -556,7 +577,7 @@ Answer:"""
         logger.error("Ollama connection failed: %s", exc)
         raise HTTPException(
             status_code=503,
-            detail="Ollama is not running or cannot be reached at http://localhost:11434",
+            detail=f"Ollama is not running or cannot be reached at {OLLAMA_URL}",
         )
     except TimeoutError:
         raise HTTPException(

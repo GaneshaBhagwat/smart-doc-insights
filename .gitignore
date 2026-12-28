@@ -33,6 +33,8 @@ backend/data/*
 *.zip
 src-stage*
 *.bak
+/backups/
+/migration/
 
 # IDE / OS
 .vscode/

@@ -130,6 +130,14 @@ ng serve
 ```
 Open **`http://localhost:4200`** in your browser *(matches the backend CORS allowlist)*.
 
+The frontend uses `frontend/public/app-config.js` for its local API URL. Docker deployment replaces this file at container startup so the browser calls the same-origin `/api` proxy. Backend CORS origins, Ollama URL, Ollama request timeout, and upload size can be configured with environment variables; see `backend/.env.example` for local backend settings and [`DEPLOY.md`](DEPLOY.md) for production setup.
+
+Production Docker Compose defaults `ALLOW_REGISTRATION=false`. Create the first account by temporarily setting it to `true`, restarting the API, registering through the site, then setting it back to `false` and restarting the API.
+
+The frontend uses `frontend/public/app-config.js` for its local API URL. Docker deployment replaces this file at container startup so the browser calls the same-origin `/api` proxy. Backend CORS origins, Ollama URL, Ollama request timeout, and upload size can be configured with environment variables; see `backend/.env.example` for local backend settings and [`DEPLOY.md`](DEPLOY.md) for production setup.
+
+Production Docker Compose defaults `ALLOW_REGISTRATION=false`. Create the first account by temporarily setting it to `true`, restarting the API, registering through the site, then setting it back to `false` and restarting the API.
+
 ### 5. Running Frontend Tests & Build
 ```powershell
 cd frontend
