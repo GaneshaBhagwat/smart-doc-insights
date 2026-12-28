@@ -102,11 +102,24 @@ cd backend
 python -m venv venv
 .\venv\Scripts\activate
 pip install -r requirements.txt
+copy .env.example .env
+# Edit backend/.env and set a strong JWT_SECRET_KEY
 uvicorn main:app --reload
 ```
 The API will be available at `http://127.0.0.1:8000` (Swagger docs at `http://127.0.0.1:8000/docs`).
 
-> **Note:** The backend currently uses inline constants in `backend/main.py` (`OLLAMA_MODEL`, `OLLAMA_URL`, `CHUNK_SIZE`, `OVERLAP`, `OCR_RENDER_SCALE`) and does not require a `.env` file.
+Environment variables in `backend/.env`:
+- `JWT_SECRET_KEY` (required — backend stops on startup if missing)
+- `JWT_EXPIRE_MINUTES` (default `60`)
+- `ALLOW_REGISTRATION` (`true` or `false` to open/close sign-ups)
+
+### 3b. Optional: Assigning Existing Pre-Auth Documents to Your Account
+After registering your account in the app, you can safely preview and migrate existing PDFs and ChromaDB chunks (legacy chunks without `source` metadata are skipped by default):
+```powershell
+cd backend
+python assign_existing_data.py --email you@example.com --dry-run
+python assign_existing_data.py --email you@example.com
+```
 
 ### 4. Frontend Setup
 In a separate terminal:

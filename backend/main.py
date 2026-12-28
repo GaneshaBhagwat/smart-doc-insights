@@ -9,12 +9,28 @@ import urllib.request
 from datetime import datetime
 
 import chromadb
-from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi import Depends, FastAPI, File, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 from pypdf import PdfReader
 from pypdf.errors import PdfReadError
 from sentence_transformers import SentenceTransformer
+
+from auth import (
+    check_login_rate_limit,
+    clear_failed_logins,
+    create_access_token,
+    create_user,
+    get_client_ip,
+    get_current_user,
+    get_jwt_secret,
+    get_user_by_email,
+    init_auth_db,
+    is_registration_allowed,
+    record_failed_login,
+    sanitize_filename,
+    verify_password,
+)
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -36,15 +52,31 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-os.makedirs("data", exist_ok=True)
+DATA_DIR = os.environ.get("DATA_DIR", "data")
+CHROMA_DIR = os.environ.get("CHROMA_DIR", "chroma_db")
+
+os.makedirs(DATA_DIR, exist_ok=True)
+get_jwt_secret()  # Fail fast with a clear error if JWT_SECRET_KEY is missing
+init_auth_db()
 
 # Server start hotana ekda load hoil
 embed_model = SentenceTransformer("all-MiniLM-L6-v2")
-client = chromadb.PersistentClient(path="chroma_db")
+client = chromadb.PersistentClient(path=CHROMA_DIR)
 collection = client.get_or_create_collection("docs")
 
 # Lazy-loaded OCR engine (initialized only when a PDF needs OCR)
 _ocr_engine = None
+
+
+class RegisterRequest(BaseModel):
+    name: str
+    email: str
+    password: str
+
+
+class LoginRequest(BaseModel):
+    email: str
+    password: str
 
 
 class Question(BaseModel):
@@ -219,6 +251,52 @@ def home():
     return {"message": "Smart Doc Insights API is running"}
 
 
+@app.post("/auth/register", status_code=201)
+def register(body: RegisterRequest):
+    if not is_registration_allowed():
+        raise HTTPException(
+            status_code=403,
+            detail="New user registration is currently disabled.",
+        )
+    user = create_user(body.name, body.email, body.password)
+    token = create_access_token(user["id"], user["email"])
+    return {"access_token": token, "token_type": "bearer", "user": user}
+
+
+@app.post("/auth/login")
+def login(body: LoginRequest, request: Request):
+    ip = get_client_ip(request)
+    check_login_rate_limit(body.email, ip)
+
+    user = get_user_by_email(body.email)
+    if not user or not verify_password(body.password, user["password_hash"]):
+        record_failed_login(body.email, ip)
+        raise HTTPException(status_code=401, detail="Invalid email or password.")
+
+    clear_failed_logins(body.email, ip)
+    token = create_access_token(user["id"], user["email"])
+    return {
+        "access_token": token,
+        "token_type": "bearer",
+        "user": {
+            "id": user["id"],
+            "name": user["name"],
+            "email": user["email"],
+            "created_at": user["created_at"],
+        },
+    }
+
+
+@app.get("/auth/me")
+def get_me(current_user: dict = Depends(get_current_user)):
+    return current_user
+
+
+@app.post("/auth/logout")
+def logout():
+    return {"message": "Logged out successfully"}
+
+
 @app.get("/health")
 def health():
     """Read-only health check reporting FastAPI, Ollama, and workspace config."""
@@ -264,18 +342,20 @@ def health():
             "ocr_scale": OCR_RENDER_SCALE,
             "accepted_file_types": [".pdf"],
             "max_file_size_mb": None,
-            "indexed_chunks": indexed_chunks,
+            "indexed_chunks": None,
         },
     }
 
 
 @app.post("/upload")
-def upload(file: UploadFile = File(...)):
+def upload(file: UploadFile = File(...), current_user: dict = Depends(get_current_user)):
     if not file.filename or not file.filename.lower().endswith(".pdf"):
         raise HTTPException(status_code=400, detail="Only PDF files are allowed")
 
-    filename = os.path.basename(file.filename)
-    path = os.path.join("data", filename)
+    filename = sanitize_filename(file.filename)
+    user_id = int(current_user["id"])
+    _, path = _resolve_safe_document_path(user_id, filename)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
 
     try:
         with open(path, "wb") as f:
@@ -302,7 +382,7 @@ def upload(file: UploadFile = File(...)):
     for page_num, text in extracted_pages:
         for chunk in chunk_text(text):
             texts.append(chunk)
-            metas.append({"page": page_num, "source": filename})
+            metas.append({"page": page_num, "source": filename, "user_id": user_id})
 
     if not texts:
         raise HTTPException(
@@ -312,10 +392,10 @@ def upload(file: UploadFile = File(...)):
 
     try:
         embeddings = embed_model.encode(texts).tolist()
-        ids = [f"{filename}_{i}" for i in range(len(texts))]
+        ids = [f"{user_id}::{filename}_{i}" for i in range(len(texts))]
 
-        # Replace existing chunks for this same filename only after new chunks are ready
-        collection.delete(where={"source": filename})
+        # Replace existing chunks for this same user+filename only after new chunks are ready
+        collection.delete(where={"$and": [{"user_id": user_id}, {"source": filename}]})
         collection.add(ids=ids, documents=texts, embeddings=embeddings, metadatas=metas)
     except Exception as exc:
         logger.exception("Failed to store embeddings for %s", filename)
@@ -330,7 +410,7 @@ def upload(file: UploadFile = File(...)):
 
 
 def _parse_chunk_index(chunk_id: str) -> int:
-    """Extract numeric trailing chunk index from IDs like '<source>_0' or 'chunk_0'."""
+    """Extract numeric trailing chunk index from IDs like '<user>::<source>_0' or 'chunk_0'."""
     if not chunk_id or "_" not in chunk_id:
         return 10**9
     suffix = chunk_id.rsplit("_", 1)[-1]
@@ -338,42 +418,38 @@ def _parse_chunk_index(chunk_id: str) -> int:
 
 
 @app.post("/ask")
-def ask(body: Question):
+def ask(body: Question, current_user: dict = Depends(get_current_user)):
     question = body.question.strip()
     if not question:
         raise HTTPException(status_code=400, detail="Question cannot be empty")
 
-    source_filter = body.source.strip() if body.source else None
-    where_clause = {"source": source_filter} if source_filter else None
+    user_id = int(current_user["id"])
+    source_filter = sanitize_filename(body.source) if body.source and body.source.strip() else None
+    where_clause = (
+        {"$and": [{"user_id": user_id}, {"source": source_filter}]}
+        if source_filter
+        else {"user_id": user_id}
+    )
 
     try:
-        total_chunks = collection.count()
-        if total_chunks == 0:
-            raise HTTPException(status_code=400, detail="Upload a PDF first")
-
-        # Fetch extra candidates so deduplicating identical chunks still yields up to 4 unique results
-        if where_clause:
-            matched = collection.get(where=where_clause, include=[])
-            matched_count = len(matched.get("ids", []))
-            if matched_count == 0:
+        matched = collection.get(where=where_clause, include=[])
+        matched_count = len(matched.get("ids", []))
+        if matched_count == 0:
+            if source_filter:
                 raise HTTPException(
                     status_code=404,
                     detail=f"No indexed content found for document '{source_filter}'",
                 )
-            n_results = min(12, matched_count)
-        else:
-            n_results = min(12, total_chunks)
+            raise HTTPException(status_code=400, detail="Upload a PDF first")
 
+        n_results = min(12, matched_count)
         q_emb = embed_model.encode([question]).tolist()
-        query_kwargs = {
-            "query_embeddings": q_emb,
-            "n_results": n_results,
-            "include": ["documents", "metadatas"],
-        }
-        if where_clause:
-            query_kwargs["where"] = where_clause
-
-        results = collection.query(**query_kwargs)
+        results = collection.query(
+            query_embeddings=q_emb,
+            n_results=n_results,
+            where=where_clause,
+            include=["documents", "metadatas"],
+        )
     except HTTPException:
         raise
     except Exception as exc:
@@ -503,29 +579,20 @@ Answer:"""
     return {"answer": answer.strip(), "source_pages": source_pages, "sources": sources}
 
 
-def _resolve_safe_document_path(filename: str) -> tuple[str, str]:
-    """Validate a document filename and prevent path traversal outside backend/data."""
-    if (
-        not filename
-        or filename in {".", ".."}
-        or "/" in filename
-        or "\\" in filename
-        or "\x00" in filename
-        or os.path.basename(filename) != filename
-    ):
-        raise HTTPException(status_code=400, detail="Invalid document filename")
-
-    data_dir = os.path.realpath("data")
-    target_path = os.path.realpath(os.path.join(data_dir, filename))
-    if os.path.commonpath([data_dir, target_path]) != data_dir or target_path == data_dir:
+def _resolve_safe_document_path(user_id: int, filename: str) -> tuple[str, str]:
+    """Validate a document filename and prevent path traversal outside DATA_DIR/<user_id>."""
+    safe_name = sanitize_filename(filename)
+    user_dir = os.path.realpath(os.path.join(DATA_DIR, str(user_id)))
+    target_path = os.path.realpath(os.path.join(user_dir, safe_name))
+    if os.path.commonpath([user_dir, target_path]) != user_dir or target_path == user_dir:
         raise HTTPException(status_code=400, detail="Invalid document path")
 
-    return filename, target_path
+    return safe_name, target_path
 
 
-def _build_document_record(filename: str, chunk_count: int, indexed_pages: list[int]) -> dict:
+def _build_document_record(user_id: int, filename: str, chunk_count: int, indexed_pages: list[int]) -> dict:
     """Build a document summary using real ChromaDB metadata and disk file stats if present."""
-    _, file_path = _resolve_safe_document_path(filename)
+    _, file_path = _resolve_safe_document_path(user_id, filename)
     pages = None
     file_size = None
     last_modified = None
@@ -560,10 +627,11 @@ def _build_document_record(filename: str, chunk_count: int, indexed_pages: list[
 
 
 @app.get("/documents")
-def list_documents():
-    """List documents indexed in ChromaDB that have valid source metadata."""
+def list_documents(current_user: dict = Depends(get_current_user)):
+    """List documents indexed in ChromaDB belonging to the authenticated user."""
+    user_id = int(current_user["id"])
     try:
-        all_data = collection.get(include=["metadatas"])
+        all_data = collection.get(where={"user_id": user_id}, include=["metadatas"])
     except Exception as exc:
         logger.exception("Failed to list documents from ChromaDB")
         raise HTTPException(status_code=500, detail=f"Failed to list documents: {exc}")
@@ -574,7 +642,6 @@ def list_documents():
             continue
         source = meta.get("source")
         if not isinstance(source, str) or not source.strip():
-            # Skip legacy chunks without source metadata (keep them untouched)
             continue
         entry = grouped.setdefault(source, {"chunks": 0, "pages": set()})
         entry["chunks"] += 1
@@ -586,7 +653,7 @@ def list_documents():
     for filename in sorted(grouped.keys(), key=str.lower):
         info = grouped[filename]
         documents.append(
-            _build_document_record(filename, info["chunks"], list(info["pages"]))
+            _build_document_record(user_id, filename, info["chunks"], list(info["pages"]))
         )
 
     total_pages = sum(doc["pages"] for doc in documents if isinstance(doc["pages"], int))
@@ -598,11 +665,13 @@ def list_documents():
 
 
 @app.get("/documents/{filename:path}")
-def get_document_details(filename: str):
-    """Return metadata and a short text preview for one indexed document."""
-    safe_name, _ = _resolve_safe_document_path(filename)
+def get_document_details(filename: str, current_user: dict = Depends(get_current_user)):
+    """Return metadata and a short text preview for one document owned by the user."""
+    user_id = int(current_user["id"])
+    safe_name, _ = _resolve_safe_document_path(user_id, filename)
+    where_clause = {"$and": [{"user_id": user_id}, {"source": safe_name}]}
     try:
-        data = collection.get(where={"source": safe_name}, include=["documents", "metadatas"])
+        data = collection.get(where=where_clause, include=["documents", "metadatas"])
     except Exception as exc:
         logger.exception("Failed to fetch document details for %s", safe_name)
         raise HTTPException(status_code=500, detail=f"Failed to fetch document details: {exc}")
@@ -616,7 +685,7 @@ def get_document_details(filename: str):
     indexed_pages = sorted(
         {m.get("page") for m in metas if isinstance((m or {}).get("page"), int)}
     )
-    record = _build_document_record(safe_name, len(ids), indexed_pages)
+    record = _build_document_record(user_id, safe_name, len(ids), indexed_pages)
 
     ordered = sorted(
         zip(ids, docs, metas),
@@ -631,11 +700,13 @@ def get_document_details(filename: str):
 
 
 @app.delete("/documents/{filename:path}")
-def delete_document(filename: str):
-    """Delete one document's ChromaDB chunks and its matching PDF file in backend/data."""
-    safe_name, target_path = _resolve_safe_document_path(filename)
+def delete_document(filename: str, current_user: dict = Depends(get_current_user)):
+    """Delete one document's ChromaDB chunks and its PDF file owned by the user."""
+    user_id = int(current_user["id"])
+    safe_name, target_path = _resolve_safe_document_path(user_id, filename)
+    where_clause = {"$and": [{"user_id": user_id}, {"source": safe_name}]}
     try:
-        existing = collection.get(where={"source": safe_name}, include=[])
+        existing = collection.get(where=where_clause, include=[])
     except Exception as exc:
         logger.exception("Failed to check document %s before deletion", safe_name)
         raise HTTPException(status_code=500, detail=f"Failed to inspect document: {exc}")
@@ -645,7 +716,7 @@ def delete_document(filename: str):
         raise HTTPException(status_code=404, detail=f"Document '{safe_name}' not found")
 
     try:
-        collection.delete(where={"source": safe_name})
+        collection.delete(where=where_clause)
     except Exception as exc:
         logger.exception("Failed to delete ChromaDB chunks for %s", safe_name)
         raise HTTPException(status_code=500, detail=f"Failed to delete document index: {exc}")

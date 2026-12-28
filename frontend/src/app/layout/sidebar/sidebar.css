@@ -91,6 +91,26 @@
 .topnav-actions {
   display: flex;
   align-items: center;
+  gap: 0.5rem;
+}
+
+.user-pill {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+  padding: 0.3rem 0.6rem;
+  border-radius: 999px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  white-space: nowrap;
+  max-width: 140px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.logout-btn {
+  padding: 0.42rem 0.78rem;
+  font-size: 0.8rem;
 }
 
 .drawer-backdrop,
@@ -100,7 +120,9 @@
 
 @media (max-width: 900px) {
   .desktop-nav,
-  .upload-cta {
+  .upload-cta,
+  .user-pill,
+  .logout-btn {
     display: none;
   }
 
@@ -188,6 +210,9 @@
   .drawer-footer {
     padding-top: 1rem;
     border-top: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
   }
 
   .drawer-upload {

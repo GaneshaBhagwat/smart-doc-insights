@@ -1,5 +1,6 @@
-import { Injectable, computed, signal } from '@angular/core';
+import { Injectable, computed, effect, inject, signal } from '@angular/core';
 import { AskSourceReference } from './ask.service';
+import { AuthService } from './auth.service';
 
 export const CHAT_HISTORY_STORAGE_KEY = 'smart_doc_insights_chat_history';
 const ACTIVE_CONVERSATION_STORAGE_KEY = 'smart_doc_insights_active_conversation_id';
@@ -26,6 +27,8 @@ export interface ChatConversation {
 
 @Injectable({ providedIn: 'root' })
 export class ChatHistoryService {
+  private readonly auth = inject(AuthService);
+
   readonly conversations = signal<ChatConversation[]>(this.readStoredConversations());
   readonly activeConversationId = signal<string | null>(this.readActiveConversationId());
 
@@ -33,6 +36,18 @@ export class ChatHistoryService {
   readonly totalMessages = computed(() =>
     this.conversations().reduce((sum, conv) => sum + conv.messages.length, 0)
   );
+
+  constructor() {
+    let lastUserId = this.auth.currentUser()?.id ?? null;
+    effect(() => {
+      const currentUserId = this.auth.currentUser()?.id ?? null;
+      if (currentUserId !== lastUserId) {
+        lastUserId = currentUserId;
+        this.conversations.set(this.readStoredConversations());
+        this.activeConversationId.set(this.readActiveConversationId());
+      }
+    });
+  }
 
   createConversation(documentSource: string | null, firstQuestion: string): ChatConversation {
     const now = new Date().toISOString();
@@ -167,12 +182,22 @@ export class ChatHistoryService {
     return `conv_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
   }
 
+  private storageKey(): string {
+    const userId = this.auth.currentUser()?.id;
+    return userId ? `${CHAT_HISTORY_STORAGE_KEY}:${userId}` : CHAT_HISTORY_STORAGE_KEY;
+  }
+
+  private activeKey(): string {
+    const userId = this.auth.currentUser()?.id;
+    return userId ? `${ACTIVE_CONVERSATION_STORAGE_KEY}:${userId}` : ACTIVE_CONVERSATION_STORAGE_KEY;
+  }
+
   private readStoredConversations(): ChatConversation[] {
     try {
       if (typeof localStorage === 'undefined') {
         return [];
       }
-      const raw = localStorage.getItem(CHAT_HISTORY_STORAGE_KEY);
+      const raw = localStorage.getItem(this.storageKey());
       if (!raw) {
         return [];
       }
@@ -227,7 +252,7 @@ export class ChatHistoryService {
       if (typeof localStorage === 'undefined') {
         return;
       }
-      localStorage.setItem(CHAT_HISTORY_STORAGE_KEY, JSON.stringify(this.conversations()));
+      localStorage.setItem(this.storageKey(), JSON.stringify(this.conversations()));
     } catch {
       // Ignore storage quota or privacy-mode errors
     }
@@ -238,7 +263,7 @@ export class ChatHistoryService {
       if (typeof sessionStorage === 'undefined') {
         return null;
       }
-      const val = sessionStorage.getItem(ACTIVE_CONVERSATION_STORAGE_KEY)?.trim();
+      const val = sessionStorage.getItem(this.activeKey())?.trim();
       return val || null;
     } catch {
       return null;
@@ -250,10 +275,11 @@ export class ChatHistoryService {
       if (typeof sessionStorage === 'undefined') {
         return;
       }
+      const key = this.activeKey();
       if (id) {
-        sessionStorage.setItem(ACTIVE_CONVERSATION_STORAGE_KEY, id);
+        sessionStorage.setItem(key, id);
       } else {
-        sessionStorage.removeItem(ACTIVE_CONVERSATION_STORAGE_KEY);
+        sessionStorage.removeItem(key);
       }
     } catch {
       // Ignore storage errors

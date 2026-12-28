@@ -1,0 +1,67 @@
+<section class="auth-page animate-fade-up">
+  <div class="card auth-card">
+    <div class="auth-header">
+      <h1 class="auth-title">Create account</h1>
+      <p class="auth-subtitle">Start your own private document workspace.</p>
+    </div>
+
+    @if (errorMessage(); as err) {
+      <div class="alert-error" role="alert">
+        <span>{{ err }}</span>
+      </div>
+    }
+
+    <form class="auth-form" (submit)="$event.preventDefault(); onSubmit()">
+      <label class="field">
+        <span>Full name</span>
+        <input
+          type="text"
+          name="name"
+          autocomplete="name"
+          placeholder="Your name"
+          [ngModel]="name()"
+          (ngModelChange)="name.set($event)"
+          [disabled]="isSubmitting()"
+          required
+        />
+      </label>
+
+      <label class="field">
+        <span>Email</span>
+        <input
+          type="email"
+          name="email"
+          autocomplete="email"
+          placeholder="you@example.com"
+          [ngModel]="email()"
+          (ngModelChange)="email.set($event)"
+          [disabled]="isSubmitting()"
+          required
+        />
+      </label>
+
+      <label class="field">
+        <span>Password (min 8 characters)</span>
+        <input
+          type="password"
+          name="password"
+          autocomplete="new-password"
+          placeholder="Create a strong password"
+          [ngModel]="password()"
+          (ngModelChange)="password.set($event)"
+          [disabled]="isSubmitting()"
+          required
+        />
+      </label>
+
+      <button type="submit" class="btn-primary submit-btn" [disabled]="isSubmitting()">
+        {{ isSubmitting() ? 'Creating account...' : 'Create account' }}
+      </button>
+    </form>
+
+    <p class="auth-footer">
+      Already have an account?
+      <a routerLink="/login">Sign in</a>
+    </p>
+  </div>
+</section>

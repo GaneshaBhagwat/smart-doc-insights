@@ -5,4 +5,10 @@ export const API_ENDPOINTS = {
   ask: `${API_BASE_URL}/ask`,
   documents: `${API_BASE_URL}/documents`,
   health: `${API_BASE_URL}/health`,
+  auth: {
+    register: `${API_BASE_URL}/auth/register`,
+    login: `${API_BASE_URL}/auth/login`,
+    me: `${API_BASE_URL}/auth/me`,
+    logout: `${API_BASE_URL}/auth/logout`,
+  },
 } as const;
