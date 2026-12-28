@@ -1,0 +1,236 @@
+<section class="settings-page animate-fade-up">
+  <header class="page-header">
+    <div>
+      <h1 class="page-title">Settings</h1>
+      <p class="page-subtitle">Inspect workspace models, live service status, upload rules, and local chat history.</p>
+    </div>
+
+    <button type="button" class="btn-secondary" [disabled]="isChecking()" (click)="checkConnections()">
+      {{ isChecking() ? 'Checking...' : 'Test Connection' }}
+    </button>
+  </header>
+
+  @if (historyNotice(); as msg) {
+    <div class="alert-success" role="status">
+      <span>{{ msg }}</span>
+      <button type="button" class="alert-close" (click)="dismissHistoryNotice()" aria-label="Dismiss">×</button>
+    </div>
+  }
+
+  <div class="settings-grid">
+    <!-- 1. Backend Connection Status -->
+    <section class="card panel" aria-labelledby="backend-heading">
+      <div class="panel-top">
+        <h2 id="backend-heading" class="panel-title">Backend Connection Status</h2>
+        @if (isChecking()) {
+          <span class="pill pill-neutral">Checking...</span>
+        } @else if (health()?.backend === 'online') {
+          <span class="pill pill-ok">Connected</span>
+        } @else {
+          <span class="pill pill-err">Offline</span>
+        }
+      </div>
+
+      <dl class="info-list">
+        <div class="info-row">
+          <dt>API Base URL</dt>
+          <dd><code>{{ apiBaseUrl }}</code></dd>
+        </div>
+        <div class="info-row">
+          <dt>Framework</dt>
+          <dd>Python · FastAPI</dd>
+        </div>
+        <div class="info-row">
+          <dt>Vector Store</dt>
+          <dd>
+            ChromaDB
+            @if (health()?.config?.indexed_chunks !== null && health()?.config?.indexed_chunks !== undefined) {
+              ({{ health()?.config?.indexed_chunks }} chunks)
+            }
+          </dd>
+        </div>
+        <div class="info-row">
+          <dt>Last Checked</dt>
+          <dd>{{ lastCheckedAt() ?? 'Not checked yet' }}</dd>
+        </div>
+      </dl>
+
+      @if (connectionError(); as err) {
+        <p class="inline-error" role="alert">{{ err }}</p>
+      }
+    </section>
+
+    <!-- 2. Ollama Connection Status -->
+    <section class="card panel" aria-labelledby="ollama-heading">
+      <div class="panel-top">
+        <h2 id="ollama-heading" class="panel-title">Ollama Connection Status</h2>
+        @if (isChecking()) {
+          <span class="pill pill-neutral">Checking...</span>
+        } @else if (health()?.ollama?.connected) {
+          <span class="pill pill-ok">Connected</span>
+        } @else {
+          <span class="pill pill-err">Unavailable</span>
+        }
+      </div>
+
+      <dl class="info-list">
+        <div class="info-row">
+          <dt>Ollama URL</dt>
+          <dd><code>{{ health()?.ollama?.url ?? 'http://localhost:11434' }}</code></dd>
+        </div>
+        <div class="info-row">
+          <dt>Configured Model</dt>
+          <dd><code>{{ health()?.ollama?.model ?? 'llama3.2:3b' }}</code></dd>
+        </div>
+        <div class="info-row">
+          <dt>Model Availability</dt>
+          <dd>
+            @if (health()?.ollama?.connected) {
+              {{ health()?.ollama?.model_available ? 'Available locally' : 'Not found in Ollama' }}
+            } @else {
+              Unknown (Ollama unreachable)
+            }
+          </dd>
+        </div>
+      </dl>
+
+      @if (health()?.ollama?.error; as ollamaErr) {
+        <p class="inline-error" role="alert">{{ ollamaErr }}</p>
+      }
+    </section>
+
+    <!-- 3. AI Model Information -->
+    <section class="card panel" aria-labelledby="model-heading">
+      <div class="panel-top">
+        <h2 id="model-heading" class="panel-title">AI Model Information</h2>
+        <span class="pill pill-accent">Read-Only</span>
+      </div>
+
+      <dl class="info-list">
+        <div class="info-row">
+          <dt>LLM Model</dt>
+          <dd>{{ health()?.ollama?.model ?? 'llama3.2:3b' }} (Ollama)</dd>
+        </div>
+        <div class="info-row">
+          <dt>Embedding Model</dt>
+          <dd>{{ health()?.config?.embedding_model ?? 'all-MiniLM-L6-v2' }}</dd>
+        </div>
+        <div class="info-row">
+          <dt>Chunk Size / Overlap</dt>
+          <dd>
+            {{ health()?.config?.chunk_size ?? 800 }} chars / {{ health()?.config?.overlap ?? 150 }} chars
+          </dd>
+        </div>
+        <div class="info-row">
+          <dt>Generation Temperature</dt>
+          <dd>0 (Deterministic)</dd>
+        </div>
+      </dl>
+    </section>
+
+    <!-- 4. Document Upload Configuration (Strictly Read-Only) -->
+    <section class="card panel" aria-labelledby="upload-heading">
+      <div class="panel-top">
+        <h2 id="upload-heading" class="panel-title">Document Upload Configuration</h2>
+        <span class="pill pill-accent">Read-Only</span>
+      </div>
+
+      <dl class="info-list">
+        <div class="info-row">
+          <dt>Accepted File Type</dt>
+          <dd>PDF only ({{ (health()?.config?.accepted_file_types ?? ['.pdf']).join(', ') }})</dd>
+        </div>
+        <div class="info-row">
+          <dt>Maximum File Size</dt>
+          <dd>No hard limit enforced</dd>
+        </div>
+        <div class="info-row">
+          <dt>Text Extraction</dt>
+          <dd>PyPDF with automatic OCR fallback</dd>
+        </div>
+        <div class="info-row">
+          <dt>OCR Render Scale</dt>
+          <dd>{{ (health()?.config?.ocr_scale ?? 3.0).toFixed(1) }}x (RapidOCR)</dd>
+        </div>
+      </dl>
+    </section>
+
+    <!-- 5. Chat History Management -->
+    <section class="card panel" aria-labelledby="history-heading">
+      <div class="panel-top">
+        <h2 id="history-heading" class="panel-title">Chat History Management</h2>
+        <span class="pill pill-neutral">Browser Storage</span>
+      </div>
+
+      <dl class="info-list">
+        <div class="info-row">
+          <dt>Saved Conversations</dt>
+          <dd>{{ totalConversations() }}</dd>
+        </div>
+        <div class="info-row">
+          <dt>Saved Messages</dt>
+          <dd>{{ totalMessages() }}</dd>
+        </div>
+        <div class="info-row">
+          <dt>Storage Key</dt>
+          <dd><code>smart_doc_insights_chat_history</code></dd>
+        </div>
+      </dl>
+
+      <div class="panel-footer">
+        <button
+          type="button"
+          class="btn-danger-outline"
+          [disabled]="totalConversations() === 0"
+          (click)="openClearConfirm()"
+        >
+          Clear All Chat History
+        </button>
+      </div>
+    </section>
+
+    <!-- 6. About Application -->
+    <section class="card panel" aria-labelledby="about-heading">
+      <div class="panel-top">
+        <h2 id="about-heading" class="panel-title">About Application</h2>
+        <span class="pill pill-accent">Local AI</span>
+      </div>
+
+      <dl class="info-list">
+        <div class="info-row">
+          <dt>Application</dt>
+          <dd>Smart Doc Insights</dd>
+        </div>
+        <div class="info-row">
+          <dt>Frontend</dt>
+          <dd>Angular 22 (Standalone) · TypeScript</dd>
+        </div>
+        <div class="info-row">
+          <dt>Backend &amp; RAG</dt>
+          <dd>FastAPI · ChromaDB · Sentence Transformers</dd>
+        </div>
+        <div class="info-row">
+          <dt>Local LLM</dt>
+          <dd>Ollama (llama3.2:3b)</dd>
+        </div>
+      </dl>
+    </section>
+  </div>
+</section>
+
+<!-- Clear All Chat History Confirmation Modal -->
+@if (confirmClearOpen()) {
+  <div class="modal-backdrop" (click)="cancelClearConfirm()">
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="clear-settings-title" (click)="$event.stopPropagation()">
+      <h2 id="clear-settings-title">Clear All Chat History?</h2>
+      <p class="modal-body">
+        This will permanently delete all <strong>{{ totalConversations() }}</strong> saved conversations from this browser.
+        Your uploaded PDFs and ChromaDB records will not be affected.
+      </p>
+      <div class="modal-actions">
+        <button type="button" class="btn-secondary" (click)="cancelClearConfirm()">Cancel</button>
+        <button type="button" class="btn-danger" (click)="executeClearHistory()">Clear All History</button>
+      </div>
+    </div>
+  </div>
+}

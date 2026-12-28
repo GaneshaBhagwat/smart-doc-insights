@@ -1,0 +1,60 @@
+.app-shell {
+  position: relative;
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  background: radial-gradient(circle at 20% 0%, rgba(94, 234, 212, 0.08), transparent 42%),
+    var(--bg-app);
+}
+
+.dot-grid-bg {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background-image: radial-gradient(rgba(94, 234, 212, 0.14) 1px, transparent 1px);
+  background-size: 28px 28px;
+  animation: driftGrid 24s linear infinite;
+}
+
+.mobile-menu-btn {
+  display: none;
+}
+
+.main-content {
+  position: relative;
+  z-index: 1;
+  flex: 1;
+  width: 100%;
+  max-width: 1280px;
+  margin: 0 auto;
+  padding: 2rem 1.5rem 3rem;
+}
+
+@media (max-width: 900px) {
+  .mobile-menu-btn {
+    position: fixed;
+    top: 15px;
+    left: 14px;
+    z-index: 42;
+    width: 36px;
+    height: 36px;
+    display: grid;
+    place-items: center;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-sm);
+    background: var(--bg-elevated);
+    color: var(--text-primary);
+    cursor: pointer;
+  }
+
+  .main-content {
+    padding: 1.375rem 1rem 2.25rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dot-grid-bg {
+    animation: none;
+  }
+}

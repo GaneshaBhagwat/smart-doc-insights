@@ -1,0 +1,185 @@
+<section class="docs-page animate-fade-up">
+  <header class="page-header">
+    <div>
+      <h1 class="page-title">My Documents</h1>
+      <p class="page-subtitle">Manage and explore your uploaded documents.</p>
+    </div>
+    <a routerLink="/upload" class="btn-primary">Upload PDF</a>
+  </header>
+
+  @if (successMessage(); as msg) {
+    <div class="alert alert-success" role="status">
+      <span>{{ msg }}</span>
+      <button type="button" class="alert-close" (click)="dismissMessages()" aria-label="Dismiss">×</button>
+    </div>
+  }
+
+  @if (errorMessage(); as err) {
+    <div class="alert alert-error" role="alert">
+      <span>{{ err }}</span>
+      <button type="button" class="alert-close" (click)="dismissMessages()" aria-label="Dismiss">×</button>
+    </div>
+  }
+
+  <!-- Summary cards -->
+  <section class="stats-grid" aria-label="Document summary">
+    <article class="card stat-card">
+      <span class="stat-label">Total Documents</span>
+      <div class="stat-value">{{ totalDocuments() }}</div>
+      <span class="stat-hint">Indexed in ChromaDB</span>
+    </article>
+
+    <article class="card stat-card">
+      <span class="stat-label">Total Pages</span>
+      <div class="stat-value">{{ totalPages() }}</div>
+      <span class="stat-hint">Across available PDF files</span>
+    </article>
+  </section>
+
+  <!-- Search + Table Card -->
+  <section class="card docs-card">
+    <div class="toolbar">
+      <input
+        type="search"
+        class="search-input"
+        placeholder="Search documents by filename..."
+        [ngModel]="searchQuery()"
+        (ngModelChange)="searchQuery.set($event)"
+        aria-label="Search documents"
+      />
+      <button type="button" class="btn-secondary" [disabled]="isLoading()" (click)="loadDocuments()">
+        {{ isLoading() ? 'Refreshing...' : 'Refresh' }}
+      </button>
+    </div>
+
+    @if (isLoading()) {
+      <div class="state-box" role="status">
+        <span class="spinner" aria-hidden="true"></span>
+        <p>Loading documents...</p>
+      </div>
+    } @else if (errorMessage() && documents().length === 0) {
+      <div class="state-box" role="alert">
+        <h2>Could not load documents</h2>
+        <p>{{ errorMessage() }}</p>
+        <button type="button" class="btn-secondary" (click)="loadDocuments()">Retry</button>
+      </div>
+    } @else if (documents().length === 0) {
+      <div class="state-box">
+        <h2>No documents indexed yet</h2>
+        <p>Upload a PDF to see it listed here and chat with it in AI Assistant.</p>
+        <a routerLink="/upload" class="btn-primary">Upload PDF</a>
+      </div>
+    } @else if (filteredDocuments().length === 0) {
+      <div class="state-box">
+        <h2>No matching documents</h2>
+        <p>No document matches "{{ searchQuery() }}".</p>
+        <button type="button" class="btn-secondary" (click)="searchQuery.set('')">Clear search</button>
+      </div>
+    } @else {
+      <div class="table-wrap">
+        <table class="docs-table">
+          <thead>
+            <tr>
+              <th>Document</th>
+              <th>Type</th>
+              <th>Pages</th>
+              <th>Chunks</th>
+              <th>Last Modified</th>
+              <th>Status</th>
+              <th class="col-actions">Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            @for (doc of filteredDocuments(); track doc.filename) {
+              <tr>
+                <td class="doc-name-cell">
+                  <span class="doc-badge">{{ doc.file_type }}</span>
+                  <span class="doc-name">{{ doc.filename }}</span>
+                </td>
+                <td>{{ doc.file_type }}</td>
+                <td>{{ doc.pages ?? '—' }}</td>
+                <td>{{ doc.chunks }}</td>
+                <td class="muted">{{ formatDate(doc.last_modified) }}</td>
+                <td>
+                  <span class="status-pill" [class.status-warn]="doc.status !== 'Indexed'">
+                    {{ doc.status }}
+                  </span>
+                </td>
+                <td class="actions-cell">
+                  <button type="button" class="action-btn" (click)="openDetails(doc)">Details</button>
+                  <button type="button" class="action-btn action-accent" (click)="openInAssistant(doc)">
+                    Ask AI
+                  </button>
+                  <button type="button" class="action-btn action-danger" (click)="confirmDelete(doc)">
+                    Delete
+                  </button>
+                </td>
+              </tr>
+            }
+          </tbody>
+        </table>
+      </div>
+    }
+  </section>
+</section>
+
+<!-- Document Details Modal -->
+@if (detailsOpen()) {
+  <div class="modal-backdrop" (click)="closeDetails()">
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="details-title" (click)="$event.stopPropagation()">
+      <div class="modal-header">
+        <h2 id="details-title">Document Details</h2>
+        <button type="button" class="alert-close" (click)="closeDetails()" aria-label="Close">×</button>
+      </div>
+
+      @if (isLoadingDetails()) {
+        <div class="state-box"><span class="spinner"></span><p>Loading details...</p></div>
+      } @else if (activeDetails(); as d) {
+        <dl class="detail-grid">
+          <div class="detail-row"><dt>Filename</dt><dd>{{ d.filename }}</dd></div>
+          <div class="detail-row"><dt>File Type</dt><dd>{{ d.file_type }}</dd></div>
+          <div class="detail-row"><dt>Total Pages</dt><dd>{{ d.pages ?? 'Not available' }}</dd></div>
+          <div class="detail-row"><dt>Indexed Pages</dt><dd>{{ d.indexed_pages.length ? d.indexed_pages.join(', ') : '—' }}</dd></div>
+          <div class="detail-row"><dt>Chunks</dt><dd>{{ d.chunks }}</dd></div>
+          <div class="detail-row"><dt>File Size</dt><dd>{{ formatBytes(d.file_size) }}</dd></div>
+          <div class="detail-row"><dt>Last Modified</dt><dd>{{ formatDate(d.last_modified) }}</dd></div>
+          <div class="detail-row"><dt>Status</dt><dd>{{ d.status }}</dd></div>
+        </dl>
+
+        @if (d.preview) {
+          <div class="preview-box">
+            <span class="preview-label">Preview excerpt</span>
+            <p class="preview-text">{{ d.preview }}</p>
+          </div>
+        }
+
+        <div class="modal-actions">
+          <button type="button" class="btn-secondary" (click)="closeDetails()">Close</button>
+          <button type="button" class="btn-primary" (click)="openInAssistant(d)">Open in AI Assistant</button>
+        </div>
+      }
+    </div>
+  </div>
+}
+
+<!-- Delete Confirmation Modal -->
+@if (deleteTarget(); as target) {
+  <div class="modal-backdrop" (click)="cancelDelete()">
+    <div class="modal-card modal-sm" role="dialog" aria-modal="true" aria-labelledby="delete-title" (click)="$event.stopPropagation()">
+      <h2 id="delete-title">Delete Document?</h2>
+      <p class="modal-body">
+        This will permanently remove <strong>{{ target.filename }}</strong>, including its
+        <strong>{{ target.chunks }}</strong> indexed ChromaDB chunks and the PDF file from
+        <code>backend/data/</code>. Other documents will not be affected.
+      </p>
+      <div class="modal-actions">
+        <button type="button" class="btn-secondary" [disabled]="isDeleting()" (click)="cancelDelete()">
+          Cancel
+        </button>
+        <button type="button" class="btn-danger" [disabled]="isDeleting()" (click)="executeDelete()">
+          {{ isDeleting() ? 'Deleting...' : 'Delete Document' }}
+        </button>
+      </div>
+    </div>
+  </div>
+}

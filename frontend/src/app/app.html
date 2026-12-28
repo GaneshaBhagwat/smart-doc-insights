@@ -1,0 +1,22 @@
+<div class="app-shell">
+  <div class="dot-grid-bg" aria-hidden="true"></div>
+
+  <button
+    type="button"
+    class="mobile-menu-btn"
+    (click)="toggleSidebar()"
+    aria-label="Open navigation menu"
+  >
+    <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+      <line x1="4" y1="6" x2="20" y2="6" />
+      <line x1="4" y1="12" x2="20" y2="12" />
+      <line x1="4" y1="18" x2="20" y2="18" />
+    </svg>
+  </button>
+
+  <app-sidebar [isOpen]="sidebarOpen()" (closeSidebar)="closeSidebar()" />
+
+  <main class="main-content">
+    <router-outlet />
+  </main>
+</div>

@@ -1,0 +1,42 @@
+# Node / Angular
+node_modules/
+dist/
+.angular/
+out-tsc/
+coverage/
+
+# Python
+venv/
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+
+# Environment & secrets
+.env
+.env.*
+!.env.example
+
+# Local databases & vector store
+backend/chroma_db/
+chroma_db/
+*.sqlite
+*.sqlite3
+*.db
+
+# Uploaded PDFs (keep folder structure if desired)
+backend/data/*.pdf
+backend/data/*
+!backend/data/.gitkeep
+
+# Archives & local backups
+*.zip
+src-stage*
+*.bak
+
+# IDE / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+*.log

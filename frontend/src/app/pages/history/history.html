@@ -1,0 +1,142 @@
+<section class="history-page animate-fade-up">
+  <header class="page-header">
+    <div>
+      <h1 class="page-title">Chat History</h1>
+      <p class="page-subtitle">Search, reopen, and manage your previous document conversations.</p>
+    </div>
+
+    <div class="header-actions">
+      <a routerLink="/assistant" class="btn-secondary">Open AI Assistant</a>
+      <button
+        type="button"
+        class="btn-danger-outline"
+        [disabled]="totalConversations() === 0"
+        (click)="openClearAllConfirm()"
+      >
+        Clear All
+      </button>
+    </div>
+  </header>
+
+  @if (statusMessage(); as msg) {
+    <div class="alert-success" role="status">
+      <span>{{ msg }}</span>
+      <button type="button" class="alert-close" (click)="dismissStatus()" aria-label="Dismiss">×</button>
+    </div>
+  }
+
+  <!-- Summary cards -->
+  <section class="stats-grid" aria-label="Chat history summary">
+    <article class="card stat-card">
+      <span class="stat-label">Total Conversations</span>
+      <div class="stat-value">{{ totalConversations() }}</div>
+      <span class="stat-hint">Saved locally in this browser</span>
+    </article>
+
+    <article class="card stat-card">
+      <span class="stat-label">Saved Messages</span>
+      <div class="stat-value">{{ totalMessages() }}</div>
+      <span class="stat-hint">Questions &amp; grounded AI answers</span>
+    </article>
+  </section>
+
+  <!-- Search + List -->
+  <section class="card history-card">
+    <div class="toolbar">
+      <input
+        type="search"
+        class="search-input"
+        placeholder="Search by question, AI answer, or PDF filename..."
+        [ngModel]="searchQuery()"
+        (ngModelChange)="searchQuery.set($event)"
+        aria-label="Search chat history"
+      />
+    </div>
+
+    @if (conversations().length === 0) {
+      <div class="state-box">
+        <h2>No saved conversations yet</h2>
+        <p>Ask a question in the AI Assistant and your conversation will automatically appear here.</p>
+        <a routerLink="/assistant" class="btn-primary">Start a Conversation</a>
+      </div>
+    } @else if (filteredConversations().length === 0) {
+      <div class="state-box">
+        <h2>No matching conversations</h2>
+        <p>Nothing in your chat history matches "{{ searchQuery() }}".</p>
+        <button type="button" class="btn-secondary" (click)="searchQuery.set('')">Clear search</button>
+      </div>
+    } @else {
+      <ul class="conv-list">
+        @for (conv of filteredConversations(); track conv.id) {
+          <li class="conv-card">
+            <div class="conv-main">
+              <div class="conv-top">
+                <h2 class="conv-title">{{ conv.title }}</h2>
+                <div class="conv-badges">
+                  @if (conv.documentSource) {
+                    <span class="badge badge-file">{{ conv.documentSource }}</span>
+                  } @else {
+                    <span class="badge badge-neutral">All Documents</span>
+                  }
+                  <span class="badge badge-count">{{ conv.messages.length }} msgs</span>
+                </div>
+              </div>
+
+              @if (getPreview(conv); as preview) {
+                <p class="conv-preview">{{ preview }}</p>
+              }
+
+              <div class="conv-meta">
+                <span>Updated: {{ formatDateTime(conv.updatedAt) }}</span>
+                <span>Created: {{ formatDateTime(conv.createdAt) }}</span>
+              </div>
+            </div>
+
+            <div class="conv-actions">
+              <button type="button" class="action-btn action-accent" (click)="reopenConversation(conv)">
+                Reopen
+              </button>
+              <button type="button" class="action-btn action-danger" (click)="confirmDelete(conv)">
+                Delete
+              </button>
+            </div>
+          </li>
+        }
+      </ul>
+    }
+  </section>
+</section>
+
+<!-- Delete Individual Conversation Modal -->
+@if (deleteTarget(); as target) {
+  <div class="modal-backdrop" (click)="cancelDelete()">
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="delete-conv-title" (click)="$event.stopPropagation()">
+      <h2 id="delete-conv-title">Delete Conversation?</h2>
+      <p class="modal-body">
+        Remove <strong>"{{ target.title }}"</strong> ({{ target.messages.length }} messages) from your Chat History?
+        Uploaded PDFs and ChromaDB indexes will not be affected.
+      </p>
+      <div class="modal-actions">
+        <button type="button" class="btn-secondary" (click)="cancelDelete()">Cancel</button>
+        <button type="button" class="btn-danger" (click)="executeDelete()">Delete</button>
+      </div>
+    </div>
+  </div>
+}
+
+<!-- Clear All Confirmation Modal -->
+@if (confirmClearAllOpen()) {
+  <div class="modal-backdrop" (click)="cancelClearAll()">
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="clear-all-title" (click)="$event.stopPropagation()">
+      <h2 id="clear-all-title">Clear All Chat History?</h2>
+      <p class="modal-body">
+        This will permanently delete all <strong>{{ totalConversations() }}</strong> saved conversations from this browser.
+        Your uploaded PDFs and ChromaDB records will remain untouched.
+      </p>
+      <div class="modal-actions">
+        <button type="button" class="btn-secondary" (click)="cancelClearAll()">Cancel</button>
+        <button type="button" class="btn-danger" (click)="executeClearAll()">Clear All History</button>
+      </div>
+    </div>
+  </div>
+}

@@ -1,0 +1,189 @@
+<section class="assistant-page animate-fade-up">
+  <header class="page-header assistant-header">
+    <div>
+      <h1 class="page-title">AI Assistant</h1>
+      <p class="page-subtitle">Ask grounded questions and inspect exact source evidence from your PDFs.</p>
+    </div>
+
+    <div class="header-actions">
+      <a routerLink="/upload" class="btn-secondary">Upload PDF</a>
+      <button
+        type="button"
+        class="btn-secondary"
+        [disabled]="messages().length === 0 && !isLoading()"
+        (click)="clearConversation()"
+      >
+        Clear Chat
+      </button>
+    </div>
+  </header>
+
+  <div class="desk-grid">
+    <!-- Conversation Column -->
+    <div class="card chat-shell">
+      <div class="context-bar">
+        <label class="context-label" for="source-filter">Document</label>
+        <select
+          id="source-filter"
+          class="context-select"
+          [ngModel]="sourceFilter()"
+          (ngModelChange)="onSourceFilterChange($event)"
+          aria-label="Select document"
+        >
+          <option value="">All indexed PDFs</option>
+          @if (sourceFilter().trim() && !hasSelectedInList()) {
+            <option [value]="sourceFilter().trim()">{{ sourceFilter().trim() }}</option>
+          }
+          @for (doc of availableDocuments(); track doc.filename) {
+            <option [value]="doc.filename">{{ doc.filename }}</option>
+          }
+        </select>
+
+        @if (sourceFilter().trim()) {
+          <button type="button" class="clear-btn" (click)="clearSourceFilter()">Clear</button>
+        }
+
+        <span class="context-hint">
+          @if (isLoadingDocs()) {
+            Loading PDFs...
+          } @else if (docsError()) {
+            {{ docsError() }}
+          } @else if (sourceFilter().trim()) {
+            Active: <strong>{{ sourceFilter().trim() }}</strong>
+          } @else {
+            Searching all PDFs
+          }
+        </span>
+      </div>
+
+      <div class="messages-area" role="log" aria-live="polite" aria-label="Conversation">
+        @if (messages().length === 0) {
+          <div class="empty-chat">
+            <span class="icon-chip icon-chip-accent empty-sparkle" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <path d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3Z" />
+              </svg>
+            </span>
+            <h2 class="empty-title">Start a grounded research query</h2>
+            <p class="empty-desc">
+              Answers are generated locally with Ollama and paired with clickable source chips in the Evidence Panel.
+            </p>
+
+            <div class="suggestions-grid">
+              @for (item of suggestedQuestions; track item) {
+                <button
+                  type="button"
+                  class="suggestion-btn"
+                  [disabled]="isLoading()"
+                  (click)="useSuggestion(item)"
+                >
+                  <span>{{ item }}</span>
+                  <span aria-hidden="true">→</span>
+                </button>
+              }
+            </div>
+          </div>
+        } @else {
+          @for (msg of messages(); track msg.id) {
+            <article class="msg-row" [class.msg-user]="msg.role === 'user'" [class.msg-ai]="msg.role === 'assistant'">
+              @if (msg.role === 'assistant') {
+                <span class="avatar-ai" aria-hidden="true">AI</span>
+              }
+
+              <div class="bubble" [class.bubble-user]="msg.role === 'user'" [class.bubble-error]="msg.isError">
+                <p class="msg-text">{{ msg.content }}</p>
+
+                @if (msg.role === 'assistant' && !msg.isError && msg.sources && msg.sources.length > 0) {
+                  <div class="chip-row" [attr.aria-label]="isNotFoundAnswer(msg.content) ? 'Searched pages' : 'Source references'">
+                    @if (isNotFoundAnswer(msg.content)) {
+                      <span class="context-hint">Searched pages:</span>
+                    }
+                    @for (ref of msg.sources; track $index) {
+                      <button
+                        type="button"
+                        class="source-chip"
+                        [class.active]="activeMessageId() === msg.id && highlightedEvidenceIndex() === $index"
+                        (click)="selectSourceChip(msg.id, $index)"
+                      >
+                        <span class="chip-num">{{ $index + 1 }}</span>
+                        <span>{{ ref.source }} · Page {{ ref.page }}</span>
+                      </button>
+                    }
+                  </div>
+                }
+
+                <span class="msg-time">{{ formatMessageTime(msg.timestamp) }}</span>
+              </div>
+            </article>
+          }
+
+          @if (isLoading()) {
+            <article class="msg-row msg-ai" aria-label="Generating answer">
+              <span class="avatar-ai" aria-hidden="true">AI</span>
+              <div class="bubble bubble-loading">
+                <span class="typing-dots" aria-hidden="true">
+                  <span></span><span></span><span></span>
+                </span>
+                <span>Analyzing document context...</span>
+              </div>
+            </article>
+          }
+        }
+        <div #messagesEnd></div>
+      </div>
+
+      <form class="composer" (submit)="$event.preventDefault(); sendMessage()">
+        @if (validationError(); as err) {
+          <p class="validation-error" role="alert">{{ err }}</p>
+        }
+        <div class="question-glow">
+          <textarea
+            rows="2"
+            class="question-input"
+            placeholder="Ask a question about your PDF... (Enter to send, Shift+Enter for new line)"
+            [ngModel]="question()"
+            (ngModelChange)="question.set($event); validationError.set(null)"
+            (keydown.enter)="onEnterKey($event)"
+            name="question"
+            [disabled]="isLoading()"
+            aria-label="Ask a question"
+          ></textarea>
+          <button type="submit" class="btn-primary send-btn" [disabled]="isLoading()">
+            {{ isLoading() ? 'Waiting...' : 'Ask' }}
+          </button>
+        </div>
+      </form>
+    </div>
+
+    <!-- Evidence Panel -->
+    <aside class="card evidence-panel" aria-label="Evidence Panel">
+      <div class="evidence-header">
+        <h2 class="evidence-title">Evidence Panel</h2>
+        <span class="evidence-count">{{ evidenceSources().length }}</span>
+      </div>
+
+      @if (evidenceSources().length === 0) {
+        <div class="evidence-empty">
+          <p>Source excerpts returned by the backend will appear here. Click any source chip under an answer to highlight it.</p>
+        </div>
+      } @else {
+        <ul class="evidence-list">
+          @for (ref of evidenceSources(); track $index) {
+            <li
+              [id]="'evidence-card-' + $index"
+              class="evidence-card"
+              [class.highlighted]="highlightedEvidenceIndex() === $index"
+            >
+              <div class="evidence-meta">
+                <span class="chip-num">{{ $index + 1 }}</span>
+                <span class="evidence-file">{{ ref.source }}</span>
+                <span class="evidence-page">Page {{ ref.page }}</span>
+              </div>
+              <p class="evidence-text">{{ ref.text }}</p>
+            </li>
+          }
+        </ul>
+      }
+    </aside>
+  </div>
+</section>

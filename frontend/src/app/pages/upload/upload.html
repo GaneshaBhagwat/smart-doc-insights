@@ -1,0 +1,173 @@
+<section class="upload-page animate-fade-up">
+  <header class="page-header">
+    <div>
+      <a routerLink="/dashboard" class="back-link">← Back to Dashboard</a>
+      <h1 class="page-title">Upload PDF</h1>
+      <p class="page-subtitle">
+        Upload a text-based or scanned PDF to extract content and index it for AI Q&amp;A.
+      </p>
+    </div>
+  </header>
+
+  <div class="upload-layout">
+    <section class="card upload-card" aria-label="PDF upload form">
+      <!-- Hidden file input -->
+      <input
+        #fileInput
+        type="file"
+        accept=".pdf,application/pdf"
+        class="sr-only"
+        (change)="onFileSelected($event)"
+      />
+
+      <!-- Dropzone -->
+      <div
+        class="dropzone"
+        [class.dragging]="isDragging()"
+        [class.disabled]="isUploading()"
+        role="button"
+        tabindex="0"
+        aria-label="Drop a PDF file here or press Enter to browse files"
+        (click)="openFilePicker()"
+        (keydown.enter)="openFilePicker()"
+        (keydown.space)="$event.preventDefault(); openFilePicker()"
+        (dragover)="onDragOver($event)"
+        (dragleave)="onDragLeave($event)"
+        (drop)="onDrop($event)"
+      >
+        <span class="drop-icon icon-chip icon-chip-purple" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+            <polyline points="17 8 12 3 7 8" />
+            <line x1="12" y1="3" x2="12" y2="15" />
+          </svg>
+        </span>
+        <h2 class="drop-title">Drag &amp; drop your PDF here</h2>
+        <p class="drop-hint">PDF files only · Scanned PDFs are processed with OCR automatically</p>
+        <button
+          type="button"
+          class="btn-secondary"
+          [disabled]="isUploading()"
+          (click)="$event.stopPropagation(); openFilePicker()"
+        >
+          Browse Files
+        </button>
+      </div>
+
+      <!-- Selected file preview -->
+      @if (selectedFile(); as file) {
+        <div class="file-card">
+          <span class="file-badge" aria-hidden="true">PDF</span>
+          <div class="file-meta">
+            <span class="file-name">{{ file.name }}</span>
+            <span class="file-size">{{ formattedSize() }}</span>
+          </div>
+          <button
+            type="button"
+            class="remove-btn"
+            [disabled]="isUploading()"
+            (click)="removeFile()"
+            aria-label="Remove selected file"
+          >
+            Remove
+          </button>
+        </div>
+      }
+
+      <!-- Upload progress -->
+      @if (isUploading()) {
+        <div class="progress-box" role="status" aria-live="polite">
+          <div class="progress-top">
+            <span class="spinner" aria-hidden="true"></span>
+            <span class="progress-label">{{ statusLabel() }}</span>
+          </div>
+          <div class="progress-track" [class.indeterminate]="isProcessing()">
+            <div class="progress-fill" [style.width.%]="uploadProgress()"></div>
+          </div>
+        </div>
+      }
+
+      <!-- Error message -->
+      @if (errorMessage(); as error) {
+        <div class="alert alert-error" role="alert">
+          <span>{{ error }}</span>
+          @if (selectedFile()) {
+            <button type="button" class="btn-secondary retry-btn" [disabled]="isUploading()" (click)="uploadFile()">
+              Retry
+            </button>
+          }
+        </div>
+      }
+
+      <!-- Primary upload action -->
+      <div class="upload-actions">
+        <button
+          type="button"
+          class="btn-primary"
+          [disabled]="!selectedFile() || isUploading()"
+          (click)="uploadFile()"
+        >
+          @if (isUploading()) {
+            <span class="btn-spinner" aria-hidden="true"></span>
+            <span>{{ isProcessing() ? 'Processing...' : 'Uploading...' }}</span>
+          } @else {
+            <span>Upload PDF</span>
+          }
+        </button>
+      </div>
+    </section>
+
+    <!-- Actual backend response card -->
+    @if (uploadResult(); as result) {
+      <section class="card result-card animate-fade-up" role="status" aria-live="polite">
+        <div class="result-header">
+          <span class="success-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="20 6 9 17 4 12" />
+            </svg>
+          </span>
+          <div>
+            <h2 class="result-title">PDF Uploaded &amp; Indexed</h2>
+            <p class="result-subtitle">Response returned by the FastAPI backend.</p>
+          </div>
+        </div>
+
+        <dl class="result-grid">
+          <div class="result-item">
+            <dt>Filename</dt>
+            <dd>{{ result.filename }}</dd>
+          </div>
+          <div class="result-item">
+            <dt>Pages</dt>
+            <dd>{{ result.pages }}</dd>
+          </div>
+          <div class="result-item">
+            <dt>Indexed Chunks</dt>
+            <dd>{{ result.chunks }}</dd>
+          </div>
+          <div class="result-item">
+            <dt>OCR Pages</dt>
+            <dd>{{ ocrPagesLabel() }}</dd>
+          </div>
+        </dl>
+
+        <div class="result-actions">
+          <button type="button" class="btn-secondary" (click)="startAnotherUpload()">
+            Upload Another PDF
+          </button>
+          <a routerLink="/dashboard" class="btn-primary">Go to Dashboard</a>
+        </div>
+      </section>
+    } @else {
+      <aside class="card info-card">
+        <h2 class="info-title">What happens on upload?</h2>
+        <ol class="info-steps">
+          <li>Sent as <code>multipart/form-data</code> (field: <code>file</code>) to FastAPI.</li>
+          <li>Text is extracted per page with automatic OCR fallback for scanned PDFs.</li>
+          <li>Text is split into overlapping chunks and embedded with <code>all-MiniLM-L6-v2</code>.</li>
+          <li>Vectors and page metadata are stored in ChromaDB for semantic search.</li>
+        </ol>
+      </aside>
+    }
+  </div>
+</section>
